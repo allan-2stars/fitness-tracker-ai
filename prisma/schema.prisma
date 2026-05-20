@@ -1,0 +1,307 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// --- Family & Users ---
+
+model Family {
+  id         String   @id @default(cuid())
+  name       String
+  inviteCode String   @unique
+  createdAt  DateTime @default(now())
+  members    User[]
+  exercises  Exercise[]       @relation("CustomExercises")
+  plans      WorkoutPlan[]
+  reports    WeeklyReport[]
+}
+
+model User {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  passwordHash     String?
+  name             String
+  avatarUrl        String?
+  role             String    @default("MEMBER") // ADMIN | MEMBER
+  difficultyLevel  String    @default("BEGINNER") // BEGINNER | INTERMEDIATE | ADVANCED
+  fitnessGoal      String?
+  dailyCaloriesTarget Int?
+  dailyProteinTarget  Int?    // grams
+  dailyWaterMlTarget  Int?    // milliliters
+  recoveryKeyHash  String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  familyId   String?
+  family     Family?          @relation(fields: [familyId], references: [id])
+  sessions   Session[]
+  accounts   Account[]
+
+  workoutSessions     WorkoutSession[]
+  measurementLogs     MeasurementLog[]
+  measurementGoals    MeasurementGoal[]
+  foodLogs            FoodLog[]
+  achievements        Achievement[]
+  auditLogs           AuditLog[]
+  notificationPrefs   NotificationPrefs?
+  streak              Streak?
+}
+
+// --- NextAuth ---
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// --- Exercise Library ---
+
+model Exercise {
+  id          String  @id @default(cuid())
+  name        String
+  description String?
+  category    String  // BODYWEIGHT | CARDIO | STRENGTH | FLEXIBILITY | CORE
+  difficulty  String  @default("BEGINNER")
+  imageGifUrl String?
+  isCustom    Boolean @default(false)
+  createdAt   DateTime @default(now())
+
+  familyId String?
+  family   Family? @relation("CustomExercises", fields: [familyId], references: [id])
+
+  planDayExercises   PlanDayExercise[]
+  workoutExercises   WorkoutExercise[]
+}
+
+// --- Workout Plans ---
+
+model WorkoutPlan {
+  id              String    @id @default(cuid())
+  familyId        String
+  name            String
+  description     String?
+  isTemplate      Boolean   @default(false)
+  difficultyLevel String    @default("BEGINNER")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  family Family     @relation(fields: [familyId], references: [id])
+  days   PlanDay[]
+}
+
+model PlanDay {
+  id             String @id @default(cuid())
+  planId         String
+  dayOfWeek      Int    // 0=Sunday ... 6=Saturday
+  assignedUserId String? // null = all family members, else specific member
+
+  plan      WorkoutPlan       @relation(fields: [planId], references: [id], onDelete: Cascade)
+  exercises PlanDayExercise[]
+}
+
+model PlanDayExercise {
+  id          String  @id @default(cuid())
+  planDayId   String
+  exerciseId  String
+  sets        Int     @default(3)
+  reps        Int     @default(12)
+  durationSec Int?    // null = rep-based, value = time-based (seconds)
+  sortOrder   Int     @default(0)
+
+  planDay  PlanDay  @relation(fields: [planDayId], references: [id], onDelete: Cascade)
+  exercise Exercise @relation(fields: [exerciseId], references: [id])
+}
+
+// --- Workout Logging (Relational) ---
+
+model WorkoutSession {
+  id          String    @id @default(cuid())
+  userId      String
+  status      String    @default("active") // active | completed | abandoned
+  planDayId   String?   // optional link to the plan that was followed
+  startedAt   DateTime  @default(now())
+  completedAt DateTime?
+  notes       String?
+
+  user      User               @relation(fields: [userId], references: [id])
+  exercises WorkoutExercise[]
+
+  @@index([userId, status])
+}
+
+model WorkoutExercise {
+  id           String  @id @default(cuid())
+  sessionId    String
+  exerciseId   String
+  sortOrder    Int     @default(0)
+  notes        String?
+
+  session  WorkoutSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  exercise Exercise       @relation(fields: [exerciseId], references: [id])
+  sets     WorkoutSet[]
+}
+
+model WorkoutSet {
+  id                String  @id @default(cuid())
+  workoutExerciseId String
+  setNumber         Int     // 1, 2, 3...
+  reps              Int?    // actual reps completed
+  weight            Float?  // weight in kg (optional, for strength exercises)
+  durationSec       Int?    // actual duration (for timed exercises)
+  completed         Boolean @default(false)
+
+  workoutExercise WorkoutExercise @relation(fields: [workoutExerciseId], references: [id], onDelete: Cascade)
+}
+
+// --- Streaks ---
+
+model Streak {
+  id              String    @id @default(cuid())
+  userId          String    @unique
+  currentStreak   Int       @default(0)
+  longestStreak   Int       @default(0)
+  lastCheckinDate DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// --- Achievements ---
+
+model Achievement {
+  id       String   @id @default(cuid())
+  userId   String
+  badgeKey String   // e.g. "streak-7", "streak-30", "workout-50", "pr-squat"
+  earnedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, badgeKey])
+}
+
+// --- Notifications ---
+
+model NotificationPrefs {
+  id                          String  @id @default(cuid())
+  userId                      String  @unique
+  pushEnabled                 Boolean @default(true)
+  pushTime                    String  @default("07:00")
+  emailEnabled                Boolean @default(true)
+  mealReminderEnabled         Boolean @default(false)
+  measurementReminderEnabled  Boolean @default(false)
+  workoutReminderEnabled      Boolean @default(true)
+  workoutReminderTime         String  @default("08:00")
+  nutritionReminderEnabled    Boolean @default(true)
+  nutritionReminderTime       String  @default("19:00")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// --- Body Measurements ---
+
+model MeasurementLog {
+  id       String   @id @default(cuid())
+  userId   String
+  date     DateTime @default(now())
+  weight   Float?
+  bodyFat  Float?
+  chest    Float?
+  waist    Float?
+  arms     Float?
+  thighs   Float?
+  hips     Float?
+  notes    String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model MeasurementGoal {
+  id          String   @id @default(cuid())
+  userId      String
+  metric      String   // weight | bodyFat | chest | waist | arms | thighs | hips
+  targetValue Float
+  targetDate  DateTime?
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// --- Nutrition (Reduced Scope) ---
+
+model FoodLog {
+  id       String   @id @default(cuid())
+  userId   String
+  date     DateTime @default(now())
+  mealType String   // BREAKFAST | LUNCH | DINNER | SNACK
+  name     String
+  quantity Float?
+  unit     String?
+  calories Int?
+  protein  Float?   // grams
+  water    Int?     // milliliters
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+}
+
+// --- Reports ---
+
+model WeeklyReport {
+  id          String   @id @default(cuid())
+  familyId    String
+  weekStart   DateTime
+  generatedAt DateTime @default(now())
+  sentAt      DateTime?
+  reportJson  String
+
+  family Family @relation(fields: [familyId], references: [id])
+}
+
+// --- Audit Log ---
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String
+  action    String   // "workout.completed" | "report.generated" | "export.triggered"
+  metadata  String?  // optional JSON with extra context
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
